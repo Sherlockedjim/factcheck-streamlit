@@ -1,0 +1,167 @@
+{
+  "description": "人为构造的主张，按官方原文手工标记预期结论。样例答案与模型评测输入独立。",
+  "cases": [
+    {
+      "id": "EV-01",
+      "quote": "2025年全国国内生产总值为140.1879万亿元。",
+      "claim": {
+        "kind": "统计",
+        "grade": "A",
+        "subject": "国内生产总值",
+        "value": "140.1879",
+        "unit": "万亿元",
+        "scope": "全年绝对量",
+        "period": "2025",
+        "region": "全国",
+        "field": ""
+      },
+      "expected": "证据支持",
+      "source": {
+        "url": "https://www.stats.gov.cn/xxgk/sjfb/zxfb2020/202601/t20260119_1962330.html",
+        "title": "2025年12月份及全年主要统计数据",
+        "publisher": "国家统计局",
+        "date": "2026-01-19",
+        "text": "2025年12月份及全年主要统计数据\n1-12月 · 绝对量\n国内生产总值（亿元） | 1401879"
+      },
+      "comparison": {
+        "relation": "same",
+        "quote": "2025年12月份及全年主要统计数据\n1-12月 · 绝对量\n国内生产总值（亿元） | 1401879",
+        "value": "1401879",
+        "unit": "亿元"
+      }
+    },
+    {
+      "id": "EV-02",
+      "quote": "2025年全国粮食产量为72000万吨。",
+      "claim": {
+        "kind": "统计",
+        "grade": "A",
+        "subject": "粮食产量",
+        "value": "72000",
+        "unit": "万吨",
+        "scope": "",
+        "period": "2025",
+        "region": "全国",
+        "field": ""
+      },
+      "expected": "与证据不符",
+      "source": {
+        "url": "https://www.stats.gov.cn/xxgk/sjfb/zxfb2020/202601/t20260119_1962330.html",
+        "title": "2025年12月份及全年主要统计数据",
+        "publisher": "国家统计局",
+        "date": "2026-01-19",
+        "text": "2025年12月份及全年主要统计数据\n1-12月 · 绝对量\n粮食（万吨） | 71488"
+      },
+      "comparison": {
+        "relation": "same",
+        "quote": "2025年12月份及全年主要统计数据\n1-12月 · 绝对量\n粮食（万吨） | 71488",
+        "value": "71488",
+        "unit": "万吨"
+      }
+    },
+    {
+      "id": "EV-03",
+      "quote": "2025年全国固定资产投资（不含农户）为485186亿元。",
+      "claim": {
+        "kind": "统计",
+        "grade": "A",
+        "subject": "固定资产投资（不含农户）",
+        "value": "485186",
+        "unit": "亿元",
+        "scope": "",
+        "period": "2025",
+        "region": "全国",
+        "field": ""
+      },
+      "expected": "证据支持",
+      "source": {
+        "url": "https://www.stats.gov.cn/xxgk/sjfb/zxfb2020/202601/t20260119_1962330.html",
+        "title": "2025年12月份及全年主要统计数据",
+        "publisher": "国家统计局",
+        "date": "2026-01-19",
+        "text": "2025年12月份及全年主要统计数据\n1-12月 · 绝对量\n固定资产投资（不含农户）（亿元） | 485186"
+      },
+      "comparison": {
+        "relation": "same",
+        "quote": "2025年12月份及全年主要统计数据\n1-12月 · 绝对量\n固定资产投资（不含农户）（亿元） | 485186",
+        "value": "485186",
+        "unit": "亿元"
+      }
+    },
+    {
+      "id": "EV-04",
+      "quote": "2025年全国全口径工业增加值同比增长5.9%。",
+      "claim": {
+        "kind": "统计",
+        "grade": "A",
+        "subject": "工业增加值",
+        "value": "5.9",
+        "unit": "%",
+        "scope": "全口径，同比增长",
+        "period": "2025",
+        "region": "全国",
+        "field": ""
+      },
+      "expected": "口径不一致",
+      "source": {
+        "url": "https://www.stats.gov.cn/xxgk/sjfb/zxfb2020/202601/t20260119_1962330.html",
+        "title": "2025年12月份及全年主要统计数据",
+        "publisher": "国家统计局",
+        "date": "2026-01-19",
+        "text": "2025年12月份及全年主要统计数据\n规模以上工业增加值 | 5.9"
+      },
+      "comparison": {
+        "relation": "scope",
+        "quote": "2025年12月份及全年主要统计数据\n规模以上工业增加值 | 5.9",
+        "value": "",
+        "unit": ""
+      }
+    },
+    {
+      "id": "EV-05",
+      "quote": "我认为明年的工业走势会改善。",
+      "claim": {
+        "kind": "其他",
+        "grade": "D",
+        "subject": "工业走势",
+        "value": "",
+        "unit": "",
+        "scope": "",
+        "period": "",
+        "region": "",
+        "field": ""
+      },
+      "expected": "非事实性判断",
+      "source": null,
+      "comparison": {
+        "relation": "unclear",
+        "quote": "",
+        "value": "",
+        "unit": ""
+      }
+    },
+    {
+      "id": "EV-06",
+      "quote": "2025年全国智能云叉车线上联盟新增用户11万人。",
+      "claim": {
+        "kind": "统计",
+        "grade": "B",
+        "subject": "智能云叉车线上联盟新增用户",
+        "value": "11",
+        "unit": "万人",
+        "scope": "",
+        "period": "2025",
+        "region": "全国",
+        "field": ""
+      },
+      "expected": "证据不足",
+      "source": null,
+      "comparison": {
+        "relation": "unclear",
+        "quote": "",
+        "value": "",
+        "unit": ""
+      }
+    }
+  ]
+}
