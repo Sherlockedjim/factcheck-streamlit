@@ -13,72 +13,92 @@ from export_xlsx import DETAIL_HEADERS, detail_rows, workbook_bytes
 from parse_document import DocumentError, parse_document
 from providers import Budget, DeepSeek, ProviderError
 
-st.set_page_config(page_title="FactCheck 官方事实核查", page_icon="✓", layout="wide")
+st.set_page_config(page_title="FactCheck 研究数据核查", page_icon="✓", layout="wide")
 
 st.html("""
 <style>
-.block-container {max-width: 1120px; padding-top: 3.25rem;}
-.fc-banner {
-    position: relative; isolation: isolate; overflow: hidden;
-    border: 1px solid #60203a; border-radius: 1.25rem;
-    background: linear-gradient(116deg, #2b111e 8%, #57152f 62%, #6e2140 100%);
-    box-shadow: 0 14px 36px #48152a20;
-    color: #fcf7f4; padding: clamp(1.45rem, 4.5vw, 3.15rem);
-    margin-bottom: 1.35rem;
-}
-.fc-banner::after {
-    content: ""; position: absolute; z-index: -1; inset: 0; pointer-events: none;
-    background:
-        repeating-linear-gradient(90deg, transparent 0 53px, #f2c5c119 54px 55px),
-        repeating-linear-gradient(0deg, transparent 0 34px, #f2c5c114 35px 36px);
-    mask-image: linear-gradient(90deg, transparent 33%, #000 100%);
+.block-container {max-width: 1120px; padding-top: clamp(2.7rem, 5vw, 4.5rem);}
+.fc-masthead {
+    border-top: 3px solid #702a3d; border-bottom: 1px solid #dcd4ca;
+    padding: 1.25rem 0 clamp(1.5rem, 3.4vw, 2.6rem);
+    margin-bottom: .7rem;
 }
 .fc-brand {
-    display: inline-block; border-bottom: 1px solid #e6b8aa; padding-bottom: .33rem;
-    color: #f1c4b7; font-size: .84rem; font-weight: 650; letter-spacing: .105em;
+    display: inline-flex; align-items: center; gap: .55rem;
+    color: #702a3d; font-size: 1rem; font-weight: 720; letter-spacing: .035em;
 }
-.fc-banner h1 {
-    color: #fcf7f4; font-size: clamp(1.65rem, 4.4vw, 3.2rem);
-    line-height: 1.16; font-weight: 730; margin: .8rem 0 .65rem; padding: 0;
+.fc-brand::before {
+    content: ""; display: inline-block; width: .57rem; height: .57rem;
+    background: #702a3d;
 }
-.fc-banner p {margin: 0; color: #f3d9de; font-size: .99rem; max-width: 43rem;}
+.fc-brief {
+    display: grid; grid-template-columns: minmax(0, 1fr) minmax(14rem, .43fr);
+    gap: clamp(1.45rem, 4vw, 3.1rem); align-items: end; margin-top: 1.7rem;
+}
+.fc-masthead h1 {
+    color: #252320; font-size: clamp(1.87rem, 4.2vw, 3.15rem);
+    line-height: 1.17; font-weight: 720; letter-spacing: -.028em;
+    margin: 0 0 .8rem; padding: 0;
+}
+.fc-masthead p {margin: 0; color: #504c46; line-height: 1.7; font-size: 1rem; text-wrap: pretty;}
+.fc-evidence {
+    border-left: 1px solid #dcd4ca; padding-left: clamp(1rem, 2.8vw, 2rem);
+    margin: 0;
+}
+.fc-evidence dt {color: #702a3d; font-weight: 680; font-size: .85rem; margin-bottom: .4rem;}
+.fc-evidence dd {margin: 0; color: #504c46; line-height: 1.65; font-size: .88rem;}
+.st-key-research_intake {
+    border: 1px solid #dfd7ce; border-radius: .5rem;
+    background-color: #fffdfa; padding: clamp(1rem, 3vw, 1.65rem);
+}
 [data-testid="stFileUploaderDropzone"] {
-    border: 1px dashed #ac647a; border-radius: .95rem;
-    background: #fbf0f3; padding: clamp(.9rem, 3vw, 1.35rem);
-    transition: border-color .18s ease, box-shadow .18s ease, background-color .18s ease;
+    border: 1px dashed #a48c8f; border-radius: .35rem;
+    background-color: #f7f4f0; padding: clamp(.9rem, 3vw, 1.2rem);
+    transition: border-color .18s ease, background-color .18s ease;
 }
 [data-testid="stFileUploaderDropzone"]:hover,
 [data-testid="stFileUploaderDropzone"]:focus-within {
-    background: #f7e5eb; border-color: #861d42; box-shadow: 0 0 0 3px #861d421c;
+    background-color: #f2ebe9; border-color: #702a3d;
+}
+[data-testid="stFileUploaderDropzoneInstructions"] {
+    display: flex; flex-direction: column; align-items: flex-start; gap: .23rem;
 }
 [data-testid="stFileUploaderDropzoneInstructions"]::before {
     content: "拖拽文件到此处，或点击按钮选择文件";
-    display: block; color: #67243f; font-weight: 650;
+    display: block; color: #3b302e; font-weight: 650;
     font-size: .9rem; line-height: 1.55; margin-bottom: .1rem;
 }
 .st-key-verification_progress [data-testid="stProgress"] {
-    background: linear-gradient(115deg, #fff9fa, #f8edf0);
-    border: 1px solid #e5cbd4; border-radius: .9rem; padding: .95rem 1.12rem 1.05rem;
+    background-color: #fffdfa; border: 1px solid #dfd7ce;
+    border-radius: .5rem; padding: .9rem 1.05rem 1rem;
 }
 .st-key-verification_progress [data-testid="stProgress"] strong {
-    color: #76183b; font-variant-numeric: tabular-nums;
-    font-size: 1.35rem; font-weight: 750; margin-right: .3rem;
+    color: #702a3d; font-variant-numeric: tabular-nums;
+    font-size: 1.35rem; font-weight: 730; margin-right: .3rem;
 }
 .st-key-verification_progress [role="progressbar"] {
-    border-radius: .35rem; background: #ecd5de; overflow: hidden;
+    border-radius: .2rem; background-color: #e9dedf; overflow: hidden;
 }
 .st-key-verification_progress [role="progressbar"] > div {
-    background: linear-gradient(90deg, #671334 0%, #94234c 66%, #bb6a78 100%);
+    background-color: #702a3d;
 }
-@media (max-width: 640px) {
-    .block-container {padding-top: 2.25rem;}
-    .fc-banner {border-radius: .95rem; margin-bottom: .6rem;}
+@media (max-width: 760px) {
+    .fc-brief {grid-template-columns: minmax(0, 1fr); gap: 1rem; margin-top: 1.35rem;}
+    .fc-brief .fc-evidence {border-left: 0; border-top: 1px solid #e1d9cf; padding: .75rem 0 0;}
 }
 </style>
-<header class="fc-banner">
+<header class="fc-masthead">
 <div class="fc-brand">FactCheck</div>
-<h1>公开政策与官方统计核查</h1>
-<p>上传课程报告或研究初稿，逐条查看公开来源证据并导出 Excel 核查底稿。</p>
+<div class="fc-brief">
+    <div>
+        <h1>研究数据与公开事实核查</h1>
+        <p>面向研究员筛查文稿中数据与公开陈述的真实性，逐条核对数值、统计口径和发布来源。</p>
+    </div>
+    <dl class="fc-evidence">
+        <dt>审核底稿</dt>
+        <dd>Excel 保留文稿位置、证据摘录和来源链接，供复核与留痕。</dd>
+    </dl>
+</div>
 </header>
 """)
 
@@ -99,32 +119,33 @@ def cap(name, fallback, maximum):
         return fallback
 
 
-st.subheader("核查文件")
-mode = st.radio("运行方式", ("联网核查", "试用样例"), horizontal=True)
-demo = mode == "试用样例"
-key = setting("DEEPSEEK_API_KEY")
-upload = None
-if demo:
-    st.info("试用样例使用预置事实和已记录的官方证据，结果用于展示流程。")
-    st.download_button("下载样例 PDF", DEMO_PATH.read_bytes(), "factcheck-sample.pdf", "application/pdf")
-else:
-    st.caption("支持 PDF、DOCX、PPT、PPTX，最多 10 页或 10 张幻灯片、10 MB。")
-    st.caption("读不准的条目会标为「提取待复核」，其余条目继续核查。")
-    upload = st.file_uploader("上传报告（支持拖拽）", type=["pdf", "docx", "ppt", "pptx"])
-    if not key:
-        st.info("联网核查等待管理员配置 DeepSeek，当前可使用试用样例。")
+with st.container(key="research_intake"):
+    st.subheader("提交核查材料")
+    mode = st.radio("运行方式", ("联网核查", "试用样例"), horizontal=True)
+    demo = mode == "试用样例"
+    key = setting("DEEPSEEK_API_KEY")
+    upload = None
+    if demo:
+        st.info("试用样例使用预置事实和已记录的官方证据，结果用于展示流程。")
+        st.download_button("下载样例 PDF", DEMO_PATH.read_bytes(), "factcheck-sample.pdf", "application/pdf")
     else:
-        st.caption("点击核查后，可提取的文字会发送至 DeepSeek。请仅上传可交给第三方处理的文件。")
+        st.caption("支持 PDF、DOCX、PPT、PPTX，最多 10 页或 10 张幻灯片、10 MB。")
+        st.caption("无法可靠提取的条目标为「提取待复核」，其余条目继续核查。")
+        upload = st.file_uploader("上传研究文稿（支持拖拽）", type=["pdf", "docx", "ppt", "pptx"])
+        if not key:
+            st.info("联网核查等待管理员配置 DeepSeek，当前可使用试用样例。")
+        else:
+            st.caption("点击核查后，可提取的文字会发送至 DeepSeek。请仅上传可交给第三方处理的文件。")
 
-blob = DEMO_PATH.read_bytes() if demo else upload.getvalue() if upload else b""
-name = DEMO_PATH.name if demo else upload.name if upload else ""
-identity = (mode, name, hashlib.sha256(blob).hexdigest())
-if st.session_state.get("identity") != identity:
-    st.session_state.identity = identity
-    st.session_state.pop("report", None)
-    st.session_state.pop("workbook", None)
+    blob = DEMO_PATH.read_bytes() if demo else upload.getvalue() if upload else b""
+    name = DEMO_PATH.name if demo else upload.name if upload else ""
+    identity = (mode, name, hashlib.sha256(blob).hexdigest())
+    if st.session_state.get("identity") != identity:
+        st.session_state.identity = identity
+        st.session_state.pop("report", None)
+        st.session_state.pop("workbook", None)
 
-start = st.button("开始核查", type="primary", disabled=not blob or (not demo and not key))
+    start = st.button("开始核查", type="primary", disabled=not blob or (not demo and not key))
 with st.container(key="verification_progress"):
     progress_slot = st.empty()
 
