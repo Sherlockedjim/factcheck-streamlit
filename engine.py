@@ -11,6 +11,8 @@ UNITS = {
     "亿人": ("人", 10**8), "万人": ("人", 10**4), "人": ("人", 1),
     "亿吨": ("吨", 10**8), "万吨": ("吨", 10**4), "吨": ("吨", 1),
     "%": ("%", 1), "百分点": ("百分点", 1),
+    "万千瓦": ("千瓦", 10**4), "亿千瓦": ("千瓦", 10**8), "千瓦": ("千瓦", 1),
+    "万平方米": ("平方米", 10**4), "亿平方米": ("平方米", 10**8), "平方米": ("平方米", 1),
 }
 KINDS = {"政策", "统计", "事件", "引用", "其他"}
 FIELDS = ("period", "region", "value", "unit", "scope", "field")
@@ -32,33 +34,146 @@ def numeric(value, unit):
         return None
 
 
+NUMBER_TOKEN = r"[+\-]?(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?"
+NUMBER_PATTERN = re.compile(
+    r"(?<![0-9.,+\-])(?P<number>" + NUMBER_TOKEN + r")(?![0-9]|[.,][0-9])"
+)
+UNIT_NAMES = sorted(UNITS, key=len, reverse=True)
+UNIT_PREFIX = re.compile(r"^\s*(?:人民币\s*)?(" + "|".join(map(re.escape, UNIT_NAMES)) + r")")
+
+
+def number_surface(text):
+    return unicodedata.normalize("NFKC", text).replace("−", "-")
+
+
 def contains_number(value, text):
-    value = normalize(value).replace(",", "").replace("−", "-")
-    content = normalize(text).replace(",", "").replace("−", "-")
-    return bool(re.search(r"(?<![\d.\-+])" + re.escape(value) + r"(?![\d.])", content))
+    wanted = numeric(value, "")
+    return wanted is not None and any(numeric(match["number"], "") == wanted
+                                     for match in NUMBER_PATTERN.finditer(number_surface(text)))
+
+
+def source_quantity(value, unit, quote, block_text):
+    requested = number_surface(value).strip()
+    unit = number_surface(unit).strip().removeprefix("人民币").strip()
+    embedded = re.fullmatch("(" + NUMBER_TOKEN + r")\s*([^0-9\s.,]+)", requested)
+    if embedded and (not unit or unit == embedded[2]):
+        requested, unit = embedded[1], embedded[2]
+    if not re.fullmatch(NUMBER_TOKEN, requested):
+        return None
+    expected = numeric(requested, unit)
+    if expected is None:
+        return None
+
+    literal = number_surface(quote)
+    allowed_units = [unit, *UNIT_NAMES]
+    unit_pattern = UNIT_PREFIX if not unit or unit in UNITS else re.compile(
+        r"^\s*(?:人民币\s*)?(" + "|".join(map(re.escape, sorted(allowed_units, key=len, reverse=True))) + r")"
+    )
+    equivalent, bare = set(), set()
+    for match in NUMBER_PATTERN.finditer(literal):
+        suffix = literal[match.end():]
+        if re.match(r"^\s*(?:年|月|日|季度|世纪)", suffix):
+            continue
+        present = unit_pattern.match(suffix)
+        original = match["number"]
+        if present and (numeric(original, present[1]) == expected or (not unit and numeric(original, "") == expected)):
+            equivalent.add((original, present[1]))
+        elif not present and unit and numeric(original, unit) == expected:
+            bare.add(original)
+    if len(equivalent) == 1:
+        return next(iter(equivalent))
+    table_context = number_surface(block_text)
+    header_unit = r"(?:[（(]\s*" + re.escape(unit) + r"\s*[）)]|单位\s*[:：]\s*" + re.escape(unit) + r"(?![\w%]))"
+    if not equivalent and len(bare) == 1 and "|" in table_context and re.search(header_unit, table_context):
+        return next(iter(bare)), unit
+    return None
+
+
+def extraction_issue(block, quote, kind, subject, reason):
+    claim = Claim(block, quote or block.text[:240], kind or "其他", "", subject)
+    return Result(claim, "提取待复核", reason, "对照标注位置检查原文、数值和单位。该条未进入联网核查。")
 
 
 def claims_from(raw, blocks, limit):
     if not isinstance(raw, dict) or not isinstance(raw.get("claims"), list):
         raise ProviderError("事实提取结果缺少 claims 列表。")
     output, known, used = [], {block.id: block for block in blocks}, set()
+    unlocated = Block("unknown", "原文位置未定位", "")
     for item in raw["claims"]:
-        if not isinstance(item, dict) or any(not isinstance(item.get(field, ""), str)
-                for field in ("block_id", "quote", "kind", "grade", "subject", *FIELDS)):
-            raise ProviderError("事实提取结果的字段类型有误。")
-        block = known.get(item.get("block_id"))
-        quote, kind = item.get("quote", "").strip(), item.get("kind")
-        grade, subject = item.get("grade"), item.get("subject", "").strip()
-        if not block or not quote or quote not in block.text or kind not in KINDS or grade not in {"A", "B", "C", "D"}:
-            raise ProviderError("提取内容无法回到原文，或分类无效。")
-        value = item.get("value", "")
-        if kind == "统计" and grade in {"A", "B"} and value and not contains_number(value, quote):
-            raise ProviderError("提取的统计数值无法在原文找到。")
-        claim = Claim(block, quote, kind, grade, subject, **{key: item.get(key, "").strip() for key in FIELDS})
+        if not isinstance(item, dict):
+            output.append(extraction_issue(unlocated, "", "", "", "模型未返回可定位的条目。"))
+            continue
+        fields = {key: value.strip() for key, value in item.items() if isinstance(value, str)}
+        block = known.get(fields.get("block_id"))
+        quote, kind = fields.get("quote", ""), fields.get("kind", "")
+        grade, subject = fields.get("grade", ""), fields.get("subject", "")
+        anchor = exact_evidence(quote, block.text) if block else ""
+        if quote and not anchor:
+            matches = [(candidate, actual) for candidate in blocks
+                       if (actual := exact_evidence(quote, candidate.text))]
+            if len(matches) == 1:
+                block, anchor = matches[0]
+        if not block or not anchor or kind not in KINDS or grade not in {"A", "B", "C", "D"}:
+            output.append(extraction_issue(block or unlocated, anchor, kind if kind in KINDS else "", subject,
+                                          "模型提取的片段无法逐字对应原文，或分类缺失。"))
+            continue
+        values = {key: fields.get(key, "") for key in FIELDS}
+        if kind == "统计" and grade != "D":
+            quantity = source_quantity(values["value"], values["unit"], anchor, block.text)
+            if not quantity:
+                model_quantity = (values["value"] + " " + values["unit"]).strip()[:60]
+                reason = ("未在原文片段中定位到可确认的统计数值和单位。"
+                          + (f"模型本次提取为 {model_quantity}。" if model_quantity else "模型未同时提供数值和单位。"))
+                output.append(extraction_issue(block, anchor, kind, subject, reason))
+                continue
+            values["value"], values["unit"] = quantity
+        claim = Claim(block, anchor, kind, grade, subject, **values)
         if claim not in used:
             used.add(claim)
             output.append(claim)
     return output[:limit], len(output) > limit
+
+
+def extract_batch(batch, provider):
+    payload = {"limit": 45, "blocks": [asdict(block) for block in batch]}
+    try:
+        extracted, capped = claims_from(provider.extract(payload), batch, 44)
+    except ProviderError:
+        try:
+            items, capped = claims_from(provider.extract({**payload, "reread": True}), batch, 44)
+            if items:
+                return items, capped
+        except ProviderError as error:
+            reason = f"这段文稿的事实提取重试未完成。{error}"
+        else:
+            reason = "这段文稿的首次事实提取失败，重读后没有得到可确认的主张。"
+        return [extraction_issue(block, "", "", "", reason) for block in batch], False
+
+    issues = [item for item in extracted if isinstance(item, Result)]
+    if not issues:
+        return extracted, capped
+    known_ids = {issue.claim.block.id for issue in issues}
+    scope = [block for block in batch if block.id in known_ids] if "unknown" not in known_ids else batch
+    try:
+        retry_payload = {"limit": 45, "blocks": [asdict(block) for block in scope], "reread": True,
+                         "repair": [{"block_id": issue.claim.block.id, "quote": issue.claim.quote,
+                                     "subject": issue.claim.subject, "reason": issue.reason} for issue in issues]}
+        retried, retry_capped = claims_from(provider.extract(retry_payload), scope, 44)
+    except ProviderError:
+        return extracted, capped
+    recovered = [row for row in retried if isinstance(row, Claim)]
+    output = []
+    for row in extracted:
+        if isinstance(row, Claim):
+            output.append(row)
+            continue
+        original = row.claim
+        matches = [claim for claim in recovered if claim.block.id == original.block.id
+                   and original.quote and normalize(original.quote) in normalize(claim.quote)
+                   and (not original.subject or normalize(original.subject) == normalize(claim.subject))]
+        output.append(matches[0] if len(matches) == 1 else row)
+    output.extend(recovered)
+    return output, capped or retry_capped
 
 
 SUBJECT_ALIASES = {
@@ -286,26 +401,32 @@ def extraction_batches(blocks):
 def run(blocks, provider, maximum=50, progress=None):
     if progress:
         progress(0, "正在提取事实")
-    claims, seen, truncated = [], set(), False
+    items, seen, truncated = [], set(), False
     for batch in extraction_batches(blocks):
-        payload = {"limit": 45, "blocks": [asdict(block) for block in batch]}
-        items, capped = claims_from(provider.extract(payload), batch, 44)
+        extracted, capped = extract_batch(batch, provider)
         truncated |= capped
-        for item in items:
-            signature = (item.block.location, item.quote, item.kind, item.subject, item.value, item.field)
+        for entry in extracted:
+            item = entry.claim if isinstance(entry, Result) else entry
+            issue = entry.reason if isinstance(entry, Result) else ""
+            signature = (item.block.location, item.quote, item.kind, item.subject, item.value, item.field, issue)
             if signature not in seen:
                 seen.add(signature)
-                claims.append(item)
-    cache, results = {}, []
-    truncated |= len(claims) > maximum
-    for index, claim in enumerate(claims):
-        if index >= maximum and claim.grade != "D":
-            results.append(Result(claim, "证据不足", "本次达到单文件核查条数上限，尚未检索该条。",
+                items.append(entry)
+    cache, results, checked = {}, [], 0
+    for index, item in enumerate(items):
+        if isinstance(item, Result):
+            results.append(item)
+            continue
+        if item.grade != "D" and checked >= maximum:
+            truncated = True
+            results.append(Result(item, "证据不足", "本次达到单文件核查条数上限，尚未检索该条。",
                                   "拆分文件后继续核查。"))
             continue
+        if item.grade != "D":
+            checked += 1
         if progress:
-            progress(index / len(claims), f"正在核查 {index + 1}/{len(claims)}")
-        results.append(verify(claim, provider, cache))
+            progress(index / len(items), f"正在核查 {index + 1}/{len(items)}")
+        results.append(verify(item, provider, cache))
     if progress:
         progress(1, "核查完成")
     return results, truncated
