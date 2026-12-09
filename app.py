@@ -27,7 +27,7 @@ padding: 2.2rem 2.5rem; margin-bottom: 1.4rem;}
 <div class="fc-banner">
 <div class="fc-brand">FactCheck</div>
 <h1>公开政策与官方统计核查</h1>
-<p>上传课程报告或研究初稿，逐条查看官方证据并导出 Excel 核查底稿。</p>
+<p>上传课程报告或研究初稿，逐条查看公开来源证据并导出 Excel 核查底稿。</p>
 </div>
 """, unsafe_allow_html=True)
 
@@ -57,8 +57,8 @@ if demo:
     st.info("试用样例使用预置事实和已记录的官方证据，结果用于展示流程。")
     st.download_button("下载样例 PDF", DEMO_PATH.read_bytes(), "factcheck-sample.pdf", "application/pdf")
 else:
-    st.caption("支持中文 PDF、DOCX，最多 10 页、10 MB。仅提取可读文字和表格。")
-    upload = st.file_uploader("上传报告", type=["pdf", "docx"])
+    st.caption("支持 PDF、DOCX、PPT、PPTX，最多 10 页或 10 张幻灯片、10 MB。")
+    upload = st.file_uploader("上传报告", type=["pdf", "docx", "ppt", "pptx"])
     if not key:
         st.info("联网核查等待管理员配置 DeepSeek，当前可使用试用样例。")
     else:
@@ -86,10 +86,10 @@ if st.button("开始核查", type="primary", disabled=not blob or (not demo and 
                 key, setting("DEEPSEEK_MODEL", "deepseek-flash"),
                 Budget(Path(setting("FACTCHECK_BUDGET_DB", ".factcheck.sqlite3")),
                        cap("FACTCHECK_DAILY_REQUESTS", 120, 10000)))
-            results, truncated = run(blocks, provider, cap("FACTCHECK_MAX_CLAIMS", 12, 25), bar.progress)
+            results, truncated = run(blocks, provider, cap("FACTCHECK_MAX_CLAIMS", 50, 120), bar.progress)
             notes = [warning] if warning else []
             if truncated:
-                notes.append("已达到每份报告的核查条数上限。请拆分文件以继续检查。")
+                notes.append("文档中部分内容达到核查上限。未完成的主张会标出原因。请拆分文档继续核查。")
             st.session_state.report = results, " ".join(notes)
         except (ProviderError, DocumentError) as error:
             bar.empty()
