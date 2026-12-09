@@ -402,7 +402,10 @@ def run(blocks, provider, maximum=50, progress=None):
     if progress:
         progress(0, "正在提取事实")
     items, seen, truncated = [], set(), False
-    for batch in extraction_batches(blocks):
+    batches = list(extraction_batches(blocks))
+    for index, batch in enumerate(batches, 1):
+        if progress:
+            progress(.25 * (index - 1) / len(batches), f"正在提取事实 {index}/{len(batches)}")
         extracted, capped = extract_batch(batch, provider)
         truncated |= capped
         for entry in extracted:
@@ -425,8 +428,8 @@ def run(blocks, provider, maximum=50, progress=None):
         if item.grade != "D":
             checked += 1
         if progress:
-            progress(index / len(items), f"正在核查 {index + 1}/{len(items)}")
+            progress(.25 + .75 * index / len(items), f"正在核查 {index + 1}/{len(items)}")
         results.append(verify(item, provider, cache))
     if progress:
-        progress(1, "核查完成")
+        progress(1, "证据核查完成")
     return results, truncated
