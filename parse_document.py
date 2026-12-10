@@ -8,8 +8,6 @@ from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
 import pdfplumber
-from docx import Document
-from docx.table import Table
 from pptx import Presentation
 from pptx.enum.shapes import MSO_SHAPE_TYPE
 
@@ -17,6 +15,7 @@ from schema import Block
 
 MAX_BYTES = 10 * 1024 * 1024
 MAX_PAGES = 10
+UPLOAD_TYPES = ("pdf", "ppt", "pptx")
 MAX_TEXT = 24_000
 OFFICE_ARCHIVE_LIMIT = 80 * 1024 * 1024
 COMPOUND_FILE = bytes.fromhex("D0CF11E0A1B11AE1")
@@ -98,44 +97,19 @@ def validate_office_archive(blob, marker):
             raise DocumentError("Office 文件解压体积超过限制。")
 
 
-def convert_office(blob, suffix, target):
+def convert_ppt(blob):
     executable = shutil.which("libreoffice") or shutil.which("soffice")
     if not executable:
-        raise DocumentError("当前服务缺少 Office 转换组件，请先将文件另存为 PDF 或 PPTX。")
+        raise DocumentError("当前服务缺少 PPT 转换组件，请先将文件另存为 PDF 或 PPTX。")
     with TemporaryDirectory() as directory:
         root = Path(directory)
-        source = root / f"source{suffix}"
+        source = root / "source.ppt"
         source.write_bytes(blob)
         subprocess.run([executable, f"-env:UserInstallation={(root / 'profile').as_uri()}",
-                        "--headless", "--convert-to", target, "--outdir", directory, str(source)],
+                        "--headless", "--convert-to", "pptx:Impress MS PowerPoint 2007 XML",
+                        "--outdir", directory, str(source)],
                        check=True, timeout=35, capture_output=True)
-        return (root / f"source.{target.split(':', 1)[0]}").read_bytes()
-
-
-def render_docx(blob):
-    return convert_office(blob, ".docx", "pdf:writer_pdf_Export")
-
-
-def docx_blocks(blob):
-    validate_office_archive(blob, "word/document.xml")
-    document = Document(io.BytesIO(blob))
-    with pdfplumber.open(io.BytesIO(render_docx(blob))) as rendered:
-        if len(rendered.pages) > MAX_PAGES:
-            raise DocumentError(f"DOCX 渲染后共 {len(rendered.pages)} 页，超过 10 页。")
-    blocks, paragraphs, tables = [], 0, 0
-    for item in document.iter_inner_content():
-        if isinstance(item, Table):
-            tables += 1
-            value = table_text([[cell.text for cell in row.cells] for row in item.rows])
-            location = f"表格 {tables}"
-        else:
-            paragraphs += 1
-            value = clean(item.text)
-            location = f"段落 {paragraphs}"
-        if value:
-            blocks.append((location, value))
-    return blocks, "DOCX 使用段落和表格定位。图片和图表中的文字未纳入核查。"
-
+        return (root / "source.pptx").read_bytes()
 
 
 def shape_contents(shapes):
@@ -150,7 +124,7 @@ def shape_contents(shapes):
 
 def presentation_blocks(blob, suffix):
     if suffix == ".ppt":
-        blob = convert_office(blob, ".ppt", "pptx:Impress MS PowerPoint 2007 XML")
+        blob = convert_ppt(blob)
     validate_office_archive(blob, "ppt/presentation.xml")
     slides = Presentation(io.BytesIO(blob)).slides
     if len(slides) > MAX_PAGES:
@@ -174,13 +148,11 @@ def parse_document(name, blob):
     try:
         if suffix == ".pdf" and blob.startswith(b"%PDF-"):
             items, warning = pdf_blocks(blob)
-        elif suffix == ".docx" and blob.startswith(b"PK"):
-            items, warning = docx_blocks(blob)
         elif (suffix == ".pptx" and blob.startswith(b"PK")
               or suffix == ".ppt" and blob.startswith(COMPOUND_FILE)):
             items, warning = presentation_blocks(blob, suffix)
         else:
-            raise DocumentError("请上传有效的 PDF、DOCX、PPT 或 PPTX 文件。")
+            raise DocumentError("请上传有效的 PDF、PPT 或 PPTX 文件。")
     except DocumentError:
         raise
     except Exception as error:

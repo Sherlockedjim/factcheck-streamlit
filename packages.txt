@@ -1,3 +1,2 @@
-libreoffice-writer
 fonts-noto-cjk
 libreoffice-impress

@@ -10,7 +10,7 @@ import streamlit as st
 from demo import DEMO_PATH, Demo
 from engine import run
 from export_xlsx import DETAIL_HEADERS, detail_rows, workbook_bytes
-from parse_document import DocumentError, parse_document
+from parse_document import MAX_PAGES, UPLOAD_TYPES, DocumentError, parse_document
 from providers import Budget, DeepSeek, ProviderError
 
 st.set_page_config(page_title="FactCheck 研究数据核查", page_icon="✓", layout="wide")
@@ -129,9 +129,9 @@ with st.container(key="research_intake"):
         st.info("试用样例使用预置事实和已记录的官方证据，结果用于展示流程。")
         st.download_button("下载样例 PDF", DEMO_PATH.read_bytes(), "factcheck-sample.pdf", "application/pdf")
     else:
-        st.caption("支持 PDF、DOCX、PPT、PPTX，最多 10 页或 10 张幻灯片、10 MB。")
+        st.caption(f"仅支持 PDF、PPT、PPTX。PDF 最多 {MAX_PAGES} 页，PowerPoint 最多 {MAX_PAGES} 张幻灯片。每个文件不超过 10 MB。")
         st.caption("无法可靠提取的条目标为「提取待复核」，其余条目继续核查。")
-        upload = st.file_uploader("上传研究文稿（支持拖拽）", type=["pdf", "docx", "ppt", "pptx"])
+        upload = st.file_uploader("上传研究文稿（支持拖拽）", type=UPLOAD_TYPES)
         if not key:
             st.info("联网核查等待管理员配置 DeepSeek，当前可使用试用样例。")
         else:
