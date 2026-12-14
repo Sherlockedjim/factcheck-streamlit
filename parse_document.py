@@ -67,9 +67,12 @@ def pdf_blocks(blob):
                     in_margin = entry["top"] < page.height * .07 or entry["bottom"] > page.height * .93
                     if not line or (in_margin and line in repeated):
                         continue
-                    close = previous_bottom is not None and entry["top"] - previous_bottom <= 7
+                    line_height = entry["bottom"] - entry["top"]
+                    close = previous_bottom is not None and entry["top"] - previous_bottom <= max(7, line_height * 1.15)
                     previous_bottom = entry["bottom"]
-                    if paragraphs and close and not re.search(r"[。！？；.!?]$", paragraphs[-1]):
+                    heading = bool(re.match(r"^(?:\d+\.)+\d*\s|^第[一二三四五六七八九十\d]+[章节]", line))
+                    previous_heading = bool(paragraphs and re.match(r"^(?:\d+\.)+\d*\s", paragraphs[-1]))
+                    if paragraphs and close and not heading and not previous_heading and not re.search(r"[。！？.!?]$", paragraphs[-1]):
                         separator = " " if paragraphs[-1][-1:].isascii() and line[:1].isascii() else ""
                         paragraphs[-1] += separator + line
                     else:
@@ -163,4 +166,12 @@ def parse_document(name, blob):
         raise DocumentError("可提取文字超过 24,000 字符，请拆分文件。")
     if sum(value.count("\ufffd") for _, value in items):
         warning += " 部分文本含乱码，请复核原文。"
-    return [Block(str(index), location, value) for index, (location, value) in enumerate(items, 1)], warning
+    company_names = re.findall(r"[\u4e00-\u9fff]{2,24}(?:有限责任公司|股份有限公司|有限公司)", "\n".join(value for _, value in items))
+    owner = company_names[0] if company_names else ""
+    blocks, heading = [], ""
+    for index, (location, value) in enumerate(items, 1):
+        if re.match(r"^(?:\d+\.)+\d*\s|^第[一二三四五六七八九十\d]+[章节]", value):
+            heading = value[:160]
+        context = "\n".join(filter(None, (owner, heading)))
+        blocks.append(Block(str(index), location, value, context))
+    return blocks, warning

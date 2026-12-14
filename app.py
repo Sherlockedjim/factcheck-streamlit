@@ -8,10 +8,10 @@ import pandas as pd
 import streamlit as st
 
 from demo import DEMO_PATH, Demo
-from engine import run
+from engine import run, resume
 from export_xlsx import DETAIL_HEADERS, detail_rows, workbook_bytes
 from parse_document import MAX_PAGES, UPLOAD_TYPES, DocumentError, parse_document
-from providers import Budget, DeepSeek, ProviderError
+from providers import Budget, DeepSeek, ProviderError, daily_request_limit
 
 st.set_page_config(page_title="FactCheck 研究数据核查", page_icon="✓", layout="wide")
 
@@ -119,6 +119,13 @@ def cap(name, fallback, maximum):
         return fallback
 
 
+def live_provider(key):
+    budget = Budget(Path(setting("FACTCHECK_BUDGET_DB", ".factcheck.sqlite3")),
+                    daily_request_limit(cap("FACTCHECK_DAILY_REQUESTS", 120, 10000),
+                                        cap("FACTCHECK_DAILY_REQUEST_MULTIPLIER", 2, 4)))
+    return DeepSeek(key, setting("DEEPSEEK_MODEL", "deepseek-flash"), budget)
+
+
 with st.container(key="research_intake"):
     st.subheader("提交核查材料")
     mode = st.radio("运行方式", ("联网核查", "试用样例"), horizontal=True)
@@ -130,7 +137,7 @@ with st.container(key="research_intake"):
         st.download_button("下载样例 PDF", DEMO_PATH.read_bytes(), "factcheck-sample.pdf", "application/pdf")
     else:
         st.caption(f"仅支持 PDF、PPT、PPTX。PDF 最多 {MAX_PAGES} 页，PowerPoint 最多 {MAX_PAGES} 张幻灯片。每个文件不超过 10 MB。")
-        st.caption("无法可靠提取的条目标为「提取待复核」，其余条目继续核查。")
+        st.caption("逐条保留原文和来源；未完成、读取失败与证据不足会分别说明。")
         upload = st.file_uploader("上传研究文稿（支持拖拽）", type=UPLOAD_TYPES)
         if not key:
             st.info("联网核查等待管理员配置 DeepSeek，当前可使用试用样例。")
@@ -144,6 +151,7 @@ with st.container(key="research_intake"):
         st.session_state.identity = identity
         st.session_state.pop("report", None)
         st.session_state.pop("workbook", None)
+        st.session_state.pop("document_warning", None)
 
     start = st.button("开始核查", type="primary", disabled=not blob or (not demo and not key))
 with st.container(key="verification_progress"):
@@ -166,15 +174,22 @@ if start:
 
         try:
             blocks, warning = parse_document(name, blob)
-            provider = Demo() if demo else DeepSeek(
-                key, setting("DEEPSEEK_MODEL", "deepseek-flash"),
-                Budget(Path(setting("FACTCHECK_BUDGET_DB", ".factcheck.sqlite3")),
-                       cap("FACTCHECK_DAILY_REQUESTS", 120, 10000)))
-            results, truncated = run(blocks, provider, cap("FACTCHECK_MAX_CLAIMS", 50, 120), report_progress)
+            st.session_state.document_warning = warning
+            provider = Demo() if demo else live_provider(key)
+            results, truncated = run(blocks, provider, cap("FACTCHECK_MAX_CLAIMS", 80, 120), report_progress)
             notes = [warning] if warning else []
             unresolved = sum(result.verdict == "提取待复核" for result in results)
             if unresolved:
                 notes.append(f"有 {unresolved} 条或段原文未能可靠提取，已列为「提取待复核」。")
+            unfinished = sum(result.verdict == "未完成核查" for result in results)
+            if unfinished:
+                notes.append(f"有 {unfinished} 条尚未完成核查，请按条目原因恢复后继续。")
+            if not demo:
+                try:
+                    used, maximum, remaining = provider.budget.status()
+                    notes.append(f"网站今日调用：已用 {used}/{maximum} 次，剩余 {remaining} 次。")
+                except ProviderError:
+                    notes.append("今日调用计数暂不可读取，已保留本次核查结果。")
             if truncated:
                 notes.append("文档中部分内容达到核查上限。未完成的主张会标出原因。请拆分文档继续核查。")
             note = " ".join(notes)
@@ -185,11 +200,28 @@ if start:
             progress_slot.empty()
             st.error(str(error))
 
+if "report" in st.session_state and not demo and key:
+    previous, _ = st.session_state.report
+    pending_count = sum(result.verdict in {"未完成核查", "来源读取失败", "提取待复核"} for result in previous)
+    if pending_count and st.button(f"继续未完成的核查（{pending_count}条）"):
+        provider = live_provider(key)
+        resumed = resume(previous, provider, cap("FACTCHECK_MAX_CLAIMS", 80, 120),
+                         lambda fraction, stage: progress_slot.progress(round(100 * fraction), stage))
+        note = " ".join(filter(None, (st.session_state.get("document_warning", ""), "本次继续未完成项，已完成结果保留。")))
+        try:
+            used, maximum, remaining = provider.budget.status()
+            note += f" 网站今日调用：已用 {used}/{maximum} 次，剩余 {remaining} 次。"
+        except ProviderError:
+            note += " 今日调用计数暂不可读取。"
+        st.session_state.report = resumed, note
+        st.session_state.workbook = workbook_bytes(resumed, mode, note)
+
 if "report" in st.session_state:
-    progress_slot.progress(100, "**100%** · 核查完成")
+    progress_slot.progress(100, "**100%** · 本次处理已结束")
     results, note = st.session_state.report
     st.divider()
     st.subheader("核查结果")
+    st.caption("证据支持表示已核对原始来源；间接证据支持表示公开查询平台字段相符，仍需原始发布方确认。其余链接可能只是相关线索，详见判定理由和核查过程。")
     if note:
         st.warning(note)
     counts = Counter(result.verdict for result in results)
