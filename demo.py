@@ -32,11 +32,14 @@ class Demo:
         return list(items.values())
 
     def fetch(self, item):
-        return Source(**item)
+        text = "\n".join(dict.fromkeys(case["source"]["text"] for case in self.active.values()
+                                     if case.get("source") and case["source"]["url"] == item["url"]))
+        return Source(**{**item, "text": text or item["text"]})
 
     def compare(self, payload):
         context = payload["claim"]
         case = self.active[(context["quote"], context["subject"])]
-        if not case.get("source") or case["source"]["text"] != payload["source"]:
+        source_text = payload["source"]["text"]
+        if not case.get("source") or case["source"]["text"] not in source_text:
             return {"relation": "unclear", "quote": ""}
         return case.get("comparison", {"relation": "unclear", "quote": ""})
