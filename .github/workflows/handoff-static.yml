@@ -1,0 +1,78 @@
+name: Build complete offline handoff ZIP
+on:
+  workflow_dispatch:
+  push:
+    branches: [handoff-static-1215]
+    paths:
+      - '.github/workflows/handoff-static.yml'
+permissions:
+  contents: write
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify all snapshots and build self-contained HTML
+        run: |
+          node --check static/app.js
+          python tools/build_static.py
+      - name: Preserve the actual HTML in the handoff branch
+        run: |
+          chmod +x 启动Streamlit.command
+          git config user.name github-actions[bot]
+          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          git add index.html 启动Streamlit.command
+          if ! git diff --cached --quiet; then
+            git commit -m "Build standalone offline FactCheck HTML"
+            git push origin HEAD:handoff-static-1215
+          fi
+      - name: Create and validate the exact distributable archive
+        run: |
+          mkdir -p /tmp/factcheck-delivery
+          git archive --format=zip --prefix=FactCheck-完整项目1215/ -o /tmp/factcheck-delivery/FactCheck-完整项目1215.zip HEAD
+          python - <<'PY'
+          import json, zipfile, re
+          from pathlib import Path
+          p=Path('/tmp/factcheck-delivery/FactCheck-完整项目1215.zip')
+          with zipfile.ZipFile(p) as z:
+              assert z.testzip() is None
+              names=z.namelist()
+              assert all(any(n.endswith('/'+f) for n in names) for f in ['index.html','app.py','dashboard.py','official_library.py','static/app.js','组员交接说明.md'])
+              assert not any(n.endswith('/.streamlit/secrets.toml') for n in names)
+              html=z.read(next(n for n in names if n.endswith('/index.html'))).decode()
+              bundle=json.loads(re.search(r'<script id="bundle" type="application/json">(.*?)</script>',html,re.S).group(1))
+              assert len(bundle['files'])==85
+              assert sum(x['observations'] for x in bundle['wdi']['series'].values() if x['status']=='ok')==398559
+              assert sum(x['rows'] for x in bundle['micro']['datasets'].values() if x['status']=='ok')==71595
+              assert all(any(n.endswith('/'+f) for n in names) for f in bundle['files'])
+          print('ZIP validated:',p,p.stat().st_size,'bytes')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FactCheck-完整项目1215
+          path: /tmp/factcheck-delivery/FactCheck-完整项目1215.zip
+          retention-days: 90
+      - name: Real browser offline smoke test
+        run: |
+          npm install --prefix /tmp/fc-smoke playwright
+          NODE_PATH=/tmp/fc-smoke/node_modules node static/smoke-test.cjs
+          python - <<'PY'
+          import zipfile,xml.etree.ElementTree as E
+          p='/tmp/factcheck-smoke.xlsx'
+          with zipfile.ZipFile(p) as z:
+              assert z.testzip() is None
+              for file in z.namelist():
+                  if file.endswith(('.xml','.rels')): E.fromstring(z.read(file))
+              ns={'s':'http://schemas.openxmlformats.org/spreadsheetml/2006/main'}
+              root=E.fromstring(z.read('xl/worksheets/sheet1.xml'))
+              assert len(root.findall('.//s:row',ns))==6
+              assert len(root.findall('.//s:row',ns)[0].findall('s:c',ns))==11
+          print('Excel download: valid OOXML ZIP, 6 rows x 11 columns.')
+          PY
