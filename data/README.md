@@ -9,3 +9,5 @@
 - 公开微观数据下载：`python tools/download_micro.py` 从美国人口普查局官方 2024 ACS 1-year PUMS 下载 AK、NV、DE 的匿名个人和住房样本，保留教育、就业、工资、收入/房价/租金及必要权重字段，不保留身份序列号和精细地理。可使用 `--states all` 扩展至所有州（体积很大，建议本地研究，不要全量提交 Git）。该数据仅供研究、离线查询或导出，不进入判定引擎。
 
 数据下载任务执行环境需网络。仓库未出现相应 manifest 前，仅有下载配置，不表示下载成功。
+
+重试使用 `python tools/download_official.py --only-missing`，JSON API 失败时尝试同一机构官方 CSV ZIP，已成功的数据快照保留。ACS 如有字段缺失仅保留实际提供字段，并在 manifest 明示。

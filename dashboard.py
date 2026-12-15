@@ -178,8 +178,10 @@ def library():
                 r=records[key]
                 path=root/Path(r["file"]).name
                 st.caption(f"{r['version']} · {r['state']} · {r['type']} · {r['rows']:,} 条 · 下载 {r['retrieved']}")
+                if r.get("missing_fields"):
+                    st.caption("原始文件未提供的选定字段（未填补）："+", ".join(r["missing_fields"]))
                 st.dataframe(pd.read_csv(path,nrows=100),hide_index=True)
-                st.caption("预览前100条；压缩文件包含所选经济字段及调查权重，不含样本序列ID。仅供研究，不能直接推断总体。收入须使用 ADJINC 并按官方权重处理。")
+                st.caption("预览前100条；压缩文件包含所选经济字段及调查权重，不含样本序列ID。仅供研究，不能直接推断总体。收入须使用 ADJINC，住房金额须参考 ADJHSG，并按官方调查权重处理。")
                 st.download_button("下载匿名样本 CSV.GZ",path.read_bytes(),path.name,"application/gzip")
                 source_link(r["documentation"],"查看原始资料与数据字典")
 

@@ -20,7 +20,7 @@ jobs:
           python-version: '3.12'
       - run: pip install 'requests>=2.32,<3'
       - name: Download WDI
-        run: python tools/download_official.py
+        run: python tools/download_official.py --only-missing
         continue-on-error: true
       - name: Download public-use ACS economic microdata
         run: python tools/download_micro.py
