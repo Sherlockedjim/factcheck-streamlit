@@ -1,0 +1,41 @@
+{
+  "datasets": {},
+  "attempts": [
+    {
+      "state": "ak",
+      "type": "p",
+      "status": "failed",
+      "detail": "CSV columns do not match"
+    },
+    {
+      "state": "ak",
+      "type": "h",
+      "status": "failed",
+      "detail": "CSV columns do not match"
+    },
+    {
+      "state": "nv",
+      "type": "p",
+      "status": "failed",
+      "detail": "CSV columns do not match"
+    },
+    {
+      "state": "nv",
+      "type": "h",
+      "status": "failed",
+      "detail": "CSV columns do not match"
+    },
+    {
+      "state": "de",
+      "type": "p",
+      "status": "failed",
+      "detail": "CSV columns do not match"
+    },
+    {
+      "state": "de",
+      "type": "h",
+      "status": "failed",
+      "detail": "CSV columns do not match"
+    }
+  ]
+}
