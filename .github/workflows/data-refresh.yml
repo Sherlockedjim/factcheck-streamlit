@@ -1,0 +1,45 @@
+name: Download official offline data
+on:
+  workflow_dispatch:
+  push:
+    branches: ['feature/offline-research-dashboard']
+    paths: ['tools/download_official.py', 'tools/download_micro.py', 'data/wdi_indicators.csv', '.github/workflows/data-refresh.yml']
+permissions:
+  contents: write
+concurrency:
+  group: factcheck-data-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  download:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install 'requests>=2.32,<3'
+      - name: Download WDI
+        run: python tools/download_official.py --only-missing
+        continue-on-error: true
+      - name: Download public-use ACS economic microdata
+        run: python tools/download_micro.py
+        continue-on-error: true
+      - name: Preserve official snapshots in branch
+        run: |
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config user.name "github-actions[bot]"
+          git add -A data
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -m "data: refresh official WDI offline snapshots"
+          git push origin HEAD:${{ github.ref_name }}
+      - name: Report downloaded observations
+        if: always()
+        run: |
+          python - <<'PY2'
+          import json
+          from pathlib import Path
+          for name,key in [('wdi','series'),('micro','datasets')]:
+              p=Path('data')/name/'manifest.json'
+              print(name, len(json.loads(p.read_text()).get(key,{})) if p.exists() else 0, 'downloaded items')
+          PY2

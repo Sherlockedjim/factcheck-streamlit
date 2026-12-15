@@ -23,7 +23,7 @@ def product(value="2—500", unit="W", scope="1.0μm波段"):
                  unit=unit, scope=scope, entity="甲光电有限公司", category="产品参数")
 
 
-def evidence(text=None, url="https://photon.example.com/product"):
+def evidence(text=None, url="https://science.example.gov.cn/product"):
     return Source(url, "甲光电有限公司产品参数", "甲光电有限公司", "", text or product().quote)
 
 
@@ -110,7 +110,7 @@ class DecisionTests(unittest.TestCase):
 
     def test_endpoint_cannot_support_entire_range(self):
         source = evidence("甲光电有限公司1.0μm波段最高输出功率500W。")
-        self.assertEqual(decide(product(), source, response(source.text, "500")).verdict, "部分支持")
+        self.assertEqual(decide(product(), source, response(source.text, "500")).verdict, "证据不足")
 
     def test_wrong_team_award_rejected_despite_model_supports(self):
         claim = Claim(Block("1", "第1页", "张三团队获2014年度技术发明二等奖。"),
@@ -135,11 +135,11 @@ class DecisionTests(unittest.TestCase):
         source = evidence(url="https://m.shuidi.cn/company/example")
         self.assertIsNone(decide(product(), source, response(source.text)))
 
-    def test_matching_registry_field_is_labeled_indirect_not_primary(self):
+    def test_matching_registry_field_is_only_a_lead_not_a_verdict(self):
         claim = replace(product("500", "万元", "认缴资本"), category="股权融资")
         source = evidence("甲光电有限公司认缴资本500万元。", "https://m.shuidi.cn/company/example")
         result = decide(claim, source, response(source.text, "500", "万元"))
-        self.assertEqual(result.verdict, "间接证据支持")
+        self.assertIsNone(result)
 
     def test_registry_scope_mismatch_is_not_indirect_support(self):
         claim = replace(product("500", "万元", "融资前认缴资本"), category="股权融资")
@@ -345,9 +345,11 @@ class IntegrationTests(unittest.TestCase):
         from streamlit.testing.v1 import AppTest
         app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py"), default_timeout=45).run()
         self.assertFalse(app.exception)
-        app.radio[0].set_value("试用样例").run()
-        app.button[0].click().run()
+        app.radio(key="mode").set_value("试用样例").run()
+        app.button(key="start").click().run()
         self.assertFalse(app.exception)
+        self.assertEqual(app.metric[0].value, "6")
+        app.radio(key="result_view").set_value("紧凑表格").run()
         self.assertEqual(len(app.dataframe[0].value), 6)
 
     def test_existing_demo_benchmark(self):
@@ -363,7 +365,7 @@ class IntegrationTests(unittest.TestCase):
         data = workbook_bytes([result], "test", "仅离线测试")
         book = load_workbook(io.BytesIO(data))
         self.assertIn("核查过程", book.sheetnames)
-        self.assertEqual(book["核查明细"]["J2"].hyperlink.target, source.url)
+        self.assertEqual(book["核查明细"]["K2"].hyperlink.target, source.url)
         self.assertEqual(book["来源网址"]["A2"].hyperlink.target, source.url)
         self.assertGreater(book["核查过程"].max_row, 1)
         self.assertEqual(len(next(detail_rows([result]))), len(DETAIL_HEADERS))

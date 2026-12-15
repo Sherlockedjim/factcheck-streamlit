@@ -1,8 +1,10 @@
 from dataclasses import dataclass
 from typing import Literal
 
-Verdict = Literal["证据支持", "间接证据支持", "部分支持", "与证据不符", "口径不一致", "信息过时", "证据不足",
-                  "非事实性判断", "提取待复核", "未完成核查", "来源读取失败", "需原始材料"]
+VERDICTS = ("证据支持", "与证据不符", "口径不一致", "信息过时", "证据不足", "非事实性判断")
+PROCESS_STATES = ("提取待复核", "未完成核查", "来源读取失败", "未进入核查")
+Verdict = Literal["证据支持", "与证据不符", "口径不一致", "信息过时", "证据不足",
+                  "非事实性判断", "提取待复核", "未完成核查", "来源读取失败", "未进入核查"]
 
 @dataclass(frozen=True)
 class Block:
@@ -36,6 +38,9 @@ class Source:
     text: str
     method: str = "direct"
     links: tuple[tuple[str, str], ...] = ()
+    dataset_id: str = ""
+    version: str = ""
+    verified: str = ""
 
 @dataclass(frozen=True)
 class Result:
@@ -48,3 +53,14 @@ class Result:
     stage: str = ""
     trace: tuple[str, ...] = ()
     candidates: tuple[Source, ...] = ()
+
+
+    @property
+    def conclusion(self):
+        return self.verdict if self.verdict in VERDICTS else ""
+
+    @property
+    def status(self):
+        if self.verdict in PROCESS_STATES:
+            return self.verdict
+        return "已判定"

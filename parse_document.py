@@ -15,7 +15,7 @@ from schema import Block
 
 MAX_BYTES = 10 * 1024 * 1024
 MAX_PAGES = 10
-UPLOAD_TYPES = ("pdf", "ppt", "pptx")
+UPLOAD_TYPES = ("pdf", "docx")
 MAX_TEXT = 24_000
 OFFICE_ARCHIVE_LIMIT = 80 * 1024 * 1024
 COMPOUND_FILE = bytes.fromhex("D0CF11E0A1B11AE1")
@@ -144,6 +144,31 @@ def presentation_blocks(blob, suffix):
         note += f" 第 {'、'.join(missing)} 张没有可提取文字。"
     return blocks, note
 
+def docx_blocks(blob):
+    from xml.etree import ElementTree as ET
+    validate_office_archive(blob, "word/document.xml")
+    ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
+    with ZipFile(io.BytesIO(blob)) as archive:
+        body = ET.fromstring(archive.read("word/document.xml")).find("w:body",ns)
+    if body is None:
+        raise DocumentError("DOCX 正文缺失。")
+    items, para, table = [], 0, 0
+    def extract(node):
+        return clean("".join(t.text or "" for t in node.findall(".//w:t",ns)))
+    for node in body:
+        if node.tag.endswith("}p"):
+            para += 1
+            text = extract(node)
+            if text:
+                items.append((f"DOCX 第 {para} 段", text))
+        elif node.tag.endswith("}tbl"):
+            table += 1
+            rows = [[extract(cell) for cell in row.findall("w:tc",ns)] for row in node.findall("w:tr",ns)]
+            if (text := table_text(rows)):
+                items.append((f"DOCX 第 {table} 张表", text))
+    return items, "DOCX 按正文段落与表格定位；图片、图表、批注不纳入自动核查。"
+
+
 def parse_document(name, blob):
     if not blob or len(blob) > MAX_BYTES:
         raise DocumentError("请上传非空且不超过 10 MB 的文件。")
@@ -151,11 +176,10 @@ def parse_document(name, blob):
     try:
         if suffix == ".pdf" and blob.startswith(b"%PDF-"):
             items, warning = pdf_blocks(blob)
-        elif (suffix == ".pptx" and blob.startswith(b"PK")
-              or suffix == ".ppt" and blob.startswith(COMPOUND_FILE)):
-            items, warning = presentation_blocks(blob, suffix)
+        elif suffix == ".docx" and blob.startswith(b"PK"):
+            items, warning = docx_blocks(blob)
         else:
-            raise DocumentError("请上传有效的 PDF、PPT 或 PPTX 文件。")
+            raise DocumentError("请上传有效的 PDF 或 DOCX 文件。")
     except DocumentError:
         raise
     except Exception as error:
