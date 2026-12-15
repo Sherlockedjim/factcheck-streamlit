@@ -7,6 +7,7 @@ from providers import ProviderError, QuotaExceeded, public_url, publisher
 from quantities import (UNITS, NUMBER_TOKEN, NUMBER_PATTERN, normalize, number_surface,
                         numeric, contains_number, source_quantity, quantity as parse_quantity)
 from schema import Block, Claim, Result, Source
+from official_library import LocalMatch, local_check
 
 KINDS = {"政策", "统计", "事件", "引用", "其他"}
 FIELDS = ("period", "region", "value", "unit", "scope", "field", "entity", "category")
@@ -95,7 +96,7 @@ def claims_from(raw, blocks, limit):
             continue
         values = {key: fields.get(key, "") for key in FIELDS}
         values["entity"] = entity_from(fields, block, anchor)
-        if kind == "统计" and grade != "D":
+        if kind == "统计" and grade in {"A", "B"}:
             anchor, parsed = quantity_anchor(values["value"], values["unit"], block, anchor)
             if not parsed:
                 model_quantity = (values["value"] + " " + values["unit"]).strip()[:60]
@@ -178,7 +179,7 @@ def queries(claim):
         local = next((sites for region, sites in {
             "广东": ("stats.gd.gov.cn",), "北京": ("tjj.beijing.gov.cn",), "上海": ("tjj.sh.gov.cn",),
         }.items() if region in claim.region), ())
-        domains = local + ("stats.gov.cn", "gov.cn")
+        domains = local + ("stats.gov.cn", "gov.cn", "pbc.gov.cn", "mof.gov.cn", "safe.gov.cn", "customs.gov.cn", "worldbank.org", "imf.org", "oecd.org", "bea.gov", "bls.gov", "census.gov")
     else:
         domains = {
             "政策": ("gov.cn",), "科研获奖": ("gov.cn", "edu.cn", "ac.cn"),
@@ -300,7 +301,7 @@ def source_is_primary(source, response):
                  "baike.baidu.com", "aiqicha.baidu.com", "zhihu.com")
     if any(host == domain or host.endswith("." + domain) for domain in secondary):
         return False
-    return bool(publisher(source.url)) or response.get("primary") is True
+    return bool(publisher(source.url)) and response.get("primary") is not False
 
 
 def conditions_match(claim, source, quote, response):
@@ -331,20 +332,14 @@ def decide(claim, source, response):
     if not quote or not identity_matches(claim, source, quote):
         return None
     primary = source_is_primary(source, response)
-    indirect = registry_source(source) and category_of(claim) in {"企业登记", "股权融资"}
-    if not primary and not indirect:
+    if not primary:
         return None
 
     def matched(verdict, reason, suggestion):
-        if primary:
-            return Result(claim, verdict, reason, suggestion, source, quote, stage="comparison")
-        if verdict == "证据支持":
-            return Result(claim, "间接证据支持", "公开企业查询平台中的对应字段与主张一致，尚未取得原始登记或出资文件。",
-                          "保留这份间接证据，并向原始发布方或登记机关确认。", source, quote, stage="comparison")
-        return None
+        return Result(claim, verdict, reason, suggestion, source, quote, stage="comparison")
 
     if relation == "scope" and claim.kind == "统计":
-        if not primary:
+        if not primary or response.get("entity_match") is False or not topic_match(source,claim):
             return None
         return Result(claim, "口径不一致", "原始来源涉及同一事项，但产品、统计范围或融资时点不同。",
                       "保留来源，按相同口径继续核实。", source, quote, stage="comparison")
@@ -353,7 +348,7 @@ def decide(claim, source, response):
     if relation == "partial":
         if not primary:
             return None
-        return Result(claim, "部分支持", "原始来源仅支持主张的一部分，尚不能确认全部条件。",
+        return Result(claim, "证据不足", "原始来源仅支持主张的一部分，尚不能确认全部条件。",
                       "对照证据中已确认的字段，补齐其余原始材料。", source, quote, stage="comparison")
     if relation == "outdated" and any(word in claim.quote for word in ("最新", "现行", "仍然", "仍有效", "目前", "现有效")):
         return matched("信息过时", "官方来源有明确的更新或效力变化。", "注明适用时间或版本。")
@@ -388,7 +383,7 @@ def decide(claim, source, response):
     if actual[0] != stated[0]:
         if not primary:
             return None
-        return Result(claim, "部分支持", "来源给出的数量结构与主张不同，不能用单值代替完整范围或列表。",
+        return Result(claim, "证据不足", "来源给出的数量结构与主张不同，不能用单值代替完整范围或列表。",
                       "核对全部端点、波长或产品配置。", source, quote, stage="comparison")
     if re.search(r"(?:约|大致|近)\s*\d|\d\s*左右", claim.quote):
         return None
@@ -462,7 +457,16 @@ def related_links(source, claim):
             if any(normalize(term) in normalize(label) for term in terms if term)][:2]
 
 
-def verify(claim, provider, source_cache=None):
+def match_local(claim):
+    try:
+        return local_check(claim)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        return LocalMatch(None, "本地数据库读取异常，已转联网检索；请管理员核对资料文件。")
+
+
+def verify(claim, provider, source_cache=None, local=None, step=None):
+    if claim.grade == "C":
+        return Result(claim, "未进入核查", "二手测算或衍生估算，不进入自动检索。", "由作者补充测算方法及原始输入。", stage="classification")
     if claim.grade == "D":
         return Result(claim, "非事实性判断", "预测或观点", "标注其性质，并由作者复核。", stage="classification")
     if isinstance(source_cache, EvidenceSession):
@@ -471,10 +475,18 @@ def verify(claim, provider, source_cache=None):
         session = source_cache.setdefault("__session__", EvidenceSession(provider))
     else:
         session = EvidenceSession(provider)
+    local = local if local is not None else match_local(claim)
+    if local.result:
+        return local.result
+    trace, candidates, leads, tried = [f"本地资料库｜{local.candidate.dataset_id if local.candidate else '未直接命中'}｜{local.message}"], {}, {}, set()
+    if local.candidate:
+        candidates["local:"+local.candidate.dataset_id] = local.candidate
     if session.stopped:
-        return Result(claim, "未完成核查", str(session.stopped), "恢复调用后继续。", stage=session.stopped.stage)
-    trace, candidates, leads, tried = [], {}, {}, set()
-    possible, comparisons, fetches, hits = None, 0, 0, 0
+        return Result(claim, "未完成核查", str(session.stopped), "恢复调用后继续。", stage=session.stopped.stage,
+                      trace=tuple(trace), candidates=tuple(candidates.values()))
+    possible, comparisons, fetches, hits, unreadable = None, 0, 0, 0, 0
+    if step:
+        step("官方检索")
 
     def finish(result):
         retained = dict(leads)
@@ -488,6 +500,11 @@ def verify(claim, provider, source_cache=None):
         tried.add(source.url)
         candidates[source.url] = source
         trace.append(f"读取成功｜{source.url}｜{source.method}")
+        if not source_is_primary(source, {}):
+            trace.append(f"非白名单线索｜{source.url}｜仅供人工复核")
+            return None
+        if step:
+            step("证据判定")
         direct = official_statistic(claim, source)
         if direct:
             return direct
@@ -500,15 +517,15 @@ def verify(claim, provider, source_cache=None):
         response = session.compare(claim, source)
         result = decide(claim, source, response)
         trace.append(f"证据比较｜{source.url}｜{result.verdict if result else '主体、字段、时期或原文未完全匹配'}")
-        if result and result.verdict in {"部分支持", "口径不一致", "间接证据支持"}:
-            priority = {"部分支持": 2, "间接证据支持": 1, "口径不一致": 0}
+        if result and result.verdict in {"证据不足", "口径不一致"}:
+            priority = {"证据不足": 0, "口径不一致": 1}
             if possible is None or priority[result.verdict] > priority[possible.verdict]:
                 possible = result
             return None
         return result
 
     try:
-        cached = sorted((source for source in session.sources.values() if source and relevance(source, claim) > 0),
+        cached = sorted((source for source in session.sources.values() if source and source.method != "local_official" and relevance(source, claim) > 0),
                         key=lambda source: -relevance(source, claim))
         for source in cached[:3]:
             result = assess(source)
@@ -517,6 +534,8 @@ def verify(claim, provider, source_cache=None):
         for query, domains in queries(claim):
             query_comparisons = comparisons
             trace.append(f"检索｜{query}｜{'、'.join(domains) or '不限域名'}")
+            if step:
+                step("官方检索")
             items = session.search(query, domains)
             valid = [item for item in items if isinstance(item, dict) and public_url(item.get("url", ""))]
             hits += len(valid)
@@ -532,9 +551,13 @@ def verify(claim, provider, source_cache=None):
                 leads[item["url"]] = Source(item["url"], str(item.get("title") or item["url"]),
                                             publisher(item["url"]) or urlsplit(item["url"]).hostname,
                                             str(item.get("date") or ""), "", "unreadable")
+                if not publisher(item["url"]):
+                    trace.append(f"非白名单线索｜{item['url']}｜不作最终证据")
+                    continue
                 source = session.fetch(item)
                 fetches += 1
                 if not source:
+                    unreadable += 1
                     detail = getattr(provider, "fetch_errors", {}).get(item["url"], "未读取到正文")
                     trace.append(f"读取失败｜{item['url']}｜{detail}")
                     continue
@@ -558,8 +581,6 @@ def verify(claim, provider, source_cache=None):
     except QuotaExceeded as exc:
         session.stopped = exc
         trace.append("执行中断｜每日调用额度已用完")
-        if possible:
-            return finish(possible)
         source = max(candidates.values(), key=lambda s: relevance(s, claim), default=None)
         return finish(Result(claim, "未完成核查", str(exc), "次日继续，或由管理员调整网站额度。",
                              source, related_excerpt(source, claim) if source else "", stage="quota"))
@@ -567,23 +588,22 @@ def verify(claim, provider, source_cache=None):
         if exc.code in {"http_401", "http_402"}:
             session.stopped = exc
         trace.append(f"执行失败｜{exc.stage}｜{exc.code}｜{exc}")
-        if possible:
-            return finish(possible)
         source = max(candidates.values(), key=lambda s: relevance(s, claim), default=None)
         return finish(Result(claim, "未完成核查", str(exc), "恢复接口或账户后继续；已有来源保留供复核。",
                              source, related_excerpt(source, claim) if source else "", stage=exc.stage))
     if possible:
         return finish(possible)
-    source = max(candidates.values(), key=lambda s: relevance(s, claim), default=None)
+    source = max((s for s in candidates.values() if s.method != "local_official"), key=lambda s: relevance(s, claim), default=None)
+    if unreadable:
+        lead = next((s for s in leads.values() if publisher(s.url) and s.url not in tried), None)
+        return finish(Result(claim, "来源读取失败", "官方候选链接读取失败，无法完成核查。", "恢复来源访问后继续。", lead, stage="fetch"))
     if source:
-        verdict = "需原始材料" if category_of(claim) == "股权融资" else "证据不足"
+        verdict = "证据不足"
         return finish(Result(claim, verdict, "已读取相关页面，但原文尚未完整确认同一主体、字段、时点和口径。",
                              "查看已保留的相关原文和链接；必要时补充对应版本的原始材料。",
                              source, related_excerpt(source, claim), stage="comparison"))
     if hits:
-        lead = next(iter(leads.values()), None)
-        return finish(Result(claim, "来源读取失败", "检索到了候选链接，但本次未能读取可用于核实的正文。",
-                             "在核查过程查看候选网址和访问原因，恢复读取后继续。", lead, stage="fetch"))
+        return finish(Result(claim, "证据不足", "检索仅获得非白名单或未能证明事实的线索。","请补充官方原始资料。",stage="search"))
     return finish(Result(claim, "证据不足", "本次检索未返回可用候选来源。",
                          "补充发布机构、官网入口、明确时点或原始材料。", stage="search"))
 
@@ -633,27 +653,35 @@ def run(blocks, provider, maximum=80, progress=None):
                 items.append(entry)
     cache, results, checked = EvidenceSession(provider), [], 0
     cache.stopped = stopped
-    for index, item in enumerate(items):
-        if isinstance(item, Result):
-            results.append(item)
-            continue
-        if item.grade != "D" and checked >= maximum:
-            truncated = True
-            results.append(Result(item, "未完成核查", "本次达到单文件核查条数上限，尚未检索该条。",
-                                  "拆分文件或调整单文件核查上限后继续。", stage="claim_limit"))
-            continue
-        if item.grade != "D" and cache.stopped:
-            results.append(Result(item, "未完成核查", str(cache.stopped),
-                                  "恢复调用后继续，已有完成的结果不受影响。", stage=cache.stopped.stage))
-            continue
-        if item.grade != "D":
-            checked += 1
-        if progress:
-            progress(.25 + .75 * index / len(items), f"正在核查 {index + 1}/{len(items)}")
-        results.append(verify(item, provider, cache))
+    eligible = [(index,item) for index,item in enumerate(items) if isinstance(item,Claim) and item.grade in {"A","B"}]
+    local_results = {}
     if progress:
-        progress(1, "证据核查完成")
-    return results, truncated
+        progress(.25, f"本地资料库匹配 0/{len(eligible)}")
+    for n,(index,item) in enumerate(eligible,1):
+        local_results[index] = match_local(item)
+        if progress:
+            progress(.25 + .25*n/max(1,len(eligible)), f"本地资料库匹配 {n}/{len(eligible)}")
+    misses=sum(not match.result for match in local_results.values())
+    if progress:
+        progress(.5, f"本地匹配完成：{len(eligible)-misses} 条直接命中；{misses} 条需官方检索")
+    for index,item in enumerate(items):
+        if isinstance(item,Result):
+            results.append(item)
+        elif item.grade in {"A","B"} and checked >= maximum:
+            truncated=True
+            results.append(Result(item,"未完成核查","已达到单文件核查条数上限。","拆分文件或调整上限后继续。",stage="claim_limit"))
+        else:
+            if item.grade in {"A","B"}:
+                checked+=1
+            def notify(stage):
+                if progress:
+                    progress(.5+.5*index/max(1,len(items)), f"{stage} · 已处理 {index}/{len(items)} 条")
+            results.append(verify(item,provider,cache,local_results.get(index),notify))
+        if progress:
+            progress(.5+.5*(index+1)/max(1,len(items)), f"已处理 {index+1}/{len(items)} 条")
+    if progress:
+        progress(1, "证据判定完成")
+    return results,truncated
 
 
 def resume(results, provider, maximum=80, progress=None):
@@ -662,7 +690,7 @@ def resume(results, provider, maximum=80, progress=None):
     session = EvidenceSession(provider)
     for result in results:
         for source in (*result.candidates, *((result.source,) if result.source else ())):
-            if source.text:
+            if source.text and source.method != "local_official":
                 session.sources[source.url] = source
     output, checked = [], 0
     for index, result in enumerate(results):
