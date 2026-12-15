@@ -238,7 +238,7 @@ def render_results(results, note, name, when, mode, workbook, partial=False):
             if b.button("全部结果",key="filter_all",use_container_width=True):
                 st.session_state["verdict_filter"]="全部"
     problems=sum(counts[v] for v in ("与证据不符","口径不一致","信息过时"))
-    st.caption(f"实际发起联网检索 {has_search} 条；优先核对 {problems} 条不符、口径或过时问题，以及 {counts['证据不足']} 条证据不足。")
+    st.caption(f"{'样例模拟检索' if mode=='试用样例' else '实际发起联网检索'} {has_search} 条；优先核对 {problems} 条不符、口径或过时问题，以及 {counts['证据不足']} 条证据不足。")
     priority=[(i,r) for i,r in enumerate(results,1) if r.verdict in PRIORITY]
     if priority:
         st.subheader("优先复核")

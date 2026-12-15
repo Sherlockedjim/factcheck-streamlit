@@ -211,7 +211,9 @@ def local_check(claim):
                 "version":series["version"],"verified":series["retrieved"],
                 "evidence":f"WDI {spec['code']} | {series['countries'][iso]} | {period} | {value} {spec['unit']} | {series['definition']}"}
         source=as_source(record)
-        if series["version"] not in context or any(w in context for w in DYNAMIC):
+        if not scope_safe(claim,record):
+            return LocalMatch(None,"国际资料库同名候选的口径不完全一致，转官方检索。",source)
+        if series["version"]=="未公开更新时间" or series["version"] not in context or any(w in context for w in DYNAMIC):
             return LocalMatch(None,"WDI 历史快照命中；未明确版本，需联网确认。",source)
         return conclusion(claim,record,source)
     return LocalMatch(None,"本地未命中，转官方白名单检索。")

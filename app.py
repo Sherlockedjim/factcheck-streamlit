@@ -151,12 +151,13 @@ if start:
             with status:
                 current=st.empty()
                 checklist=st.empty()
-            steps=["文档解析","事实提取与分级","本地资料库匹配","官方检索 / 证据判定","Excel 生成"]
+            steps=["文档解析","事实提取与分级","本地资料库匹配","官方检索","证据判定","Excel 生成"]
             finished=set()
+            skipped=set()
             def show(stage,detail):
                 status.update(label=detail,state="running")
                 current.write(detail)
-                checklist.markdown("\n".join(f"- {'✅' if s in finished else '▶' if s==stage else '○'} {s}" for s in steps))
+                checklist.markdown("\n".join(f"- {'✅' if s in finished else '—' if s in skipped else '▶' if s==stage else '○'} {s}" for s in steps))
             def report_progress(fraction,stage):
                 if stage.startswith("正在提取"):
                     active=steps[1]
@@ -164,7 +165,7 @@ if start:
                     active=steps[2]
                     finished.add(steps[1])
                 else:
-                    active=steps[3]
+                    active=steps[3] if stage.startswith("官方检索") else steps[4]
                     finished.update(steps[:3])
                 show(active,stage)
             try:
@@ -174,7 +175,12 @@ if start:
                 finished.add(steps[0])
                 provider=Demo() if demo else live_provider(key)
                 results,truncated=run(blocks,provider,cap("FACTCHECK_MAX_CLAIMS",80,120),report_progress)
-                finished.update(steps[:4])
+                finished.update(steps[:3])
+                if any(any(e.startswith("检索｜") for e in r.trace) for r in results):
+                    finished.add(steps[3])
+                else:
+                    skipped.add(steps[3])
+                finished.add(steps[4])
                 pending=sum(r.status in {"未完成核查","来源读取失败","提取待复核"} for r in results)
                 notes=[warning] if warning else []
                 if pending:
@@ -182,13 +188,13 @@ if start:
                 if truncated:
                     notes.append("达到单文件核查上限；剩余原文须拆分后继续。")
                 note=" ".join(notes)
-                show(steps[4],"正在生成 Excel 核查底稿")
+                show(steps[5],"正在生成 Excel 核查底稿")
                 workbook=workbook_bytes(results,mode,note)
-                finished.add(steps[4])
+                finished.add(steps[5])
                 st.session_state.workbook=workbook
                 st.session_state.report=results,note,truncated
                 st.session_state.when=datetime.now(ZoneInfo("Asia/Shanghai")).strftime("%Y-%m-%d %H:%M (北京时间)")
-                checklist.markdown("\n".join("✅ "+s for s in steps))
+                checklist.markdown("\n".join(("— " if s in skipped else "✅ ")+s+("（无需检索）" if s in skipped else "") for s in steps))
                 status.update(label="处理已结束，存在待复核项" if pending or truncated else "核查及 Excel 底稿生成完成",
                               state="error" if pending or truncated else "complete",expanded=bool(pending or truncated))
             except (ProviderError,DocumentError,ValueError) as error:

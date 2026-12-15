@@ -114,6 +114,24 @@ class OfflineTests(unittest.TestCase):
         self.assertEqual([b.location for b in blocks],["DOCX 第 1 段","DOCX 第 1 张表","DOCX 第 3 段"])
         self.assertEqual(UPLOAD_TYPES,("pdf","docx"))
 
+class SnapshotRecoveryTests(unittest.TestCase):
+    def test_completed_snapshot_recovered_when_manifest_missing(self):
+        from tools.download_official import recover_snapshots,write_json
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            payload={"spec":{"code":"TEST.CODE"},"observations":[["CHN","2020",17]],"countries":{"CHN":"China"},
+                     "url":"https://data.worldbank.org/indicator/TEST.CODE","version":"2026-01-01","retrieved":"2026-12-15"}
+            write_json(root/"TEST.CODE.hash.json.gz",payload)
+            (root/"incorrect.json.gz").write_bytes(b"broken")
+            restored=recover_snapshots(root,{})
+            self.assertEqual(restored["TEST.CODE"]["observations"],1)
+            self.assertEqual(restored["TEST.CODE"]["file"],"TEST.CODE.hash.json.gz")
+    def test_empty_indicator_metadata_is_explicit_error(self):
+        from tools.download_official import api_records
+        with patch("tools.download_official.get",return_value=({},[])):
+            with self.assertRaisesRegex(ValueError,"metadata is empty"):
+                api_records("TEST",1990,2025,{"CHN":"China"})
+
 class DashboardTests(unittest.TestCase):
     def test_library_about_and_card_filter(self):
         from streamlit.testing.v1 import AppTest

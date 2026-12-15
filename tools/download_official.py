@@ -10,7 +10,7 @@ import io
 from zipfile import ZipFile, BadZipFile
 import json
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor,as_completed
 from datetime import date, datetime, timezone
 from pathlib import Path
 
@@ -40,6 +40,8 @@ def write_json(path, payload):
 
 def api_records(code, start, end, country_map):
     _, info = get("/indicator/" + code, source=2)
+    if not info:
+        raise ValueError("Indicator metadata is empty")
     meta = info[0]
     if meta["id"] != code or str(meta.get("source", {}).get("id")) != "2":
         raise ValueError("Not a WDI indicator")
@@ -116,10 +118,33 @@ def download(spec,start,end,country_map,output):
             file=f"{code}.{digest}.json.gz"
             write_json(output/file,payload)
             return {"code":code,"status":"ok","file":file,"observations":len(data),"version":version,"retrieved":checked,"method":method.__name__}
-        except (requests.RequestException,ValueError,KeyError,TypeError,StopIteration,BadZipFile) as error:
+        except (requests.RequestException,ValueError,KeyError,TypeError,IndexError,StopIteration,BadZipFile) as error:
             errors.append(f"{method.__name__}: {str(error)[:120]}")
             time.sleep(min(8,2**attempt))
     return {"code":code,"status":"failed","detail":"; ".join(errors)[:500]}
+
+
+def recover_snapshots(output,known):
+    """Index complete, validated snapshots even if an earlier batch stopped
+    before it could write the manifest; retain older versions on disk."""
+    recovered=dict(known)
+    for path in sorted(output.glob("*.json.gz")):
+        try:
+            with gzip.open(path,"rt",encoding="utf-8") as f:
+                payload=json.load(f)
+            code=payload["spec"]["code"]
+            values=payload["observations"]
+            if not values or not path.name.startswith(code+".") or not payload["url"].startswith("https://data.worldbank.org/indicator/"):
+                continue
+            if len({(x[0],x[1]) for x in values})!=len(values) or any(x[0] not in payload["countries"] or x[2] is None for x in values):
+                continue
+            prior=recovered.get(code,{})
+            if code not in recovered or (payload["retrieved"],payload["version"])>(prior.get("retrieved",""),prior.get("version","")):
+                recovered[code]={"code":code,"status":"ok","file":path.name,"observations":len(values),
+                                 "version":payload["version"],"retrieved":payload["retrieved"],"method":"recovered_verified_snapshot"}
+        except (OSError,ValueError,KeyError,TypeError,IndexError):
+            continue
+    return recovered
 
 
 def main():
@@ -136,31 +161,46 @@ def main():
         specs=list(csv.DictReader(stream))
     if args.limit:
         specs=specs[:args.limit]
-    _, countries=get("/country",per_page=400)
-    # Exclude World Bank aggregates, retain individual economies and territories.
-    country_map={row["id"]:row["name"] for row in countries if row.get("region",{}).get("id")!="NA"}
-    if len(country_map)<150:
-        raise RuntimeError("Incomplete economy catalog")
     output=DATA/"wdi"
     index=output/"manifest.json"
     previous=json.loads(index.read_text()) if index.exists() else {"series":{}}
-    latest=dict(previous["series"])
+    latest=recover_snapshots(output,previous["series"])
+    attempts=[]
+    try:
+        _,countries=get("/country",per_page=400)
+        country_map={row["id"]:row["name"] for row in countries if row.get("region",{}).get("id")!="NA"}
+        if len(country_map)<150:
+            raise ValueError("Incomplete economy catalog")
+    except (requests.RequestException,ValueError,KeyError):
+        if not latest:
+            raise
+        # Country metadata has already been verified in a prior API snapshot.
+        with gzip.open(output/next(iter(latest.values()))["file"],"rt",encoding="utf-8") as f:
+            country_map=json.load(f)["countries"]
     if args.only_missing:
         specs=[spec for spec in specs if spec["code"] not in latest]
+    def checkpoint():
+        manifest={"series":latest,"attempts":attempts,"checked":date.today().isoformat(),"range":[args.start,args.end],
+                  "countries":len(country_map),"license":"https://data.worldbank.org/summary-terms-of-use"}
+        write_json(index,manifest)
+    checkpoint()
     if not specs:
-        print("No missing WDI indicators.")
+        print("All requested WDI indicators available; validated snapshots indexed.")
         return
     with ThreadPoolExecutor(max_workers=min(max(1,args.workers),4)) as pool:
-        attempts=list(pool.map(lambda spec:download(spec,args.start,args.end,country_map,output),specs))
-    for row in attempts:
-        print(row["code"],row["status"],row.get("observations",row.get("detail","")),flush=True)
-        if row["status"]=="ok":
-            latest[row["code"]]=row
-    manifest={"series":latest,"attempts":attempts,"checked":date.today().isoformat(),"range":[args.start,args.end],
-              "countries":len(country_map),"license":"https://data.worldbank.org/summary-terms-of-use"}
-    write_json(index,manifest)
+        futures={pool.submit(download,spec,args.start,args.end,country_map,output):spec["code"] for spec in specs}
+        for future in as_completed(futures):
+            try:
+                row=future.result()
+            except Exception as error:
+                row={"code":futures[future],"status":"failed","detail":str(error)[:300]}
+            attempts.append(row)
+            print(row["code"],row["status"],row.get("observations",row.get("detail","")),flush=True)
+            if row["status"]=="ok":
+                latest[row["code"]]=row
+            checkpoint()
     print("Current snapshot:",len(latest),"indicators;",sum(x["observations"] for x in latest.values()),"observations")
-    if not any(row["status"]=="ok" for row in attempts):
+    if not latest:
         raise SystemExit("No successful downloads; retained last snapshot.")
 
 if __name__=="__main__":
